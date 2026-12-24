@@ -1,6 +1,8 @@
 name: Audit failing sources
 
 on:
+  schedule:
+    - cron: "0 4 * * *"
   workflow_dispatch:
     inputs:
       include_all_failing:
