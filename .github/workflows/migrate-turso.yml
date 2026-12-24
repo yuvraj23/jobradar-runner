@@ -1,0 +1,45 @@
+name: Migrate Turso database
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: turso-migrations
+  cancel-in-progress: false
+
+jobs:
+  migrate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      TIDB_DATABASE_URL: ${{ secrets.TIDB_DATABASE_URL }}
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
+      TURSO_AUTH_TOKEN: ${{ secrets.TURSO_AUTH_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: yuvraj23/jobradar-django
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Verify database secrets are configured
+        run: |
+          if [ -z "$TIDB_DATABASE_URL" ] && [ -z "$DATABASE_URL" ] && ( [ -z "$TURSO_DATABASE_URL" ] || [ -z "$TURSO_AUTH_TOKEN" ] ); then
+            echo "::error::Add TIDB_DATABASE_URL (or DATABASE_URL) or TURSO_DATABASE_URL + TURSO_AUTH_TOKEN as repository Actions secrets."
+            exit 1
+          fi
+
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt
+
+      - name: Apply database migrations
+        run: python manage.py migrate --noinput

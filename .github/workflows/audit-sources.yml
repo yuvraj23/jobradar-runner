@@ -1,0 +1,86 @@
+name: Audit failing sources
+
+on:
+  workflow_dispatch:
+    inputs:
+      include_all_failing:
+        description: Include all currently failing sources (even before 3 strikes)
+        required: false
+        type: boolean
+        default: false
+      report_only:
+        description: Skip re-testing and immediately email the current DB failures
+        required: false
+        type: boolean
+        default: false
+      trigger_mode:
+        description: Optional trigger mode ("scheduled" for external cron triggers)
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: audit-failing-sources
+  cancel-in-progress: false
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      TIDB_DATABASE_URL: ${{ secrets.TIDB_DATABASE_URL }}
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
+      TURSO_AUTH_TOKEN: ${{ secrets.TURSO_AUTH_TOKEN }}
+      EMAIL_HOST: ${{ vars.EMAIL_HOST || 'smtp.gmail.com' }}
+      EMAIL_PORT: ${{ vars.EMAIL_PORT || '587' }}
+      EMAIL_USE_TLS: ${{ vars.EMAIL_USE_TLS || 'true' }}
+      EMAIL_HOST_USER: ${{ secrets.EMAIL_HOST_USER }}
+      EMAIL_HOST_PASSWORD: ${{ secrets.EMAIL_HOST_PASSWORD }}
+      DEFAULT_FROM_EMAIL: ${{ secrets.DEFAULT_FROM_EMAIL }}
+      ALERT_EMAIL_TO: ${{ secrets.ALERT_EMAIL_TO }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: yuvraj23/jobradar-django
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Verify database secrets are configured
+        run: |
+          if [ -z "$TIDB_DATABASE_URL" ] && [ -z "$DATABASE_URL" ] && ( [ -z "$TURSO_DATABASE_URL" ] || [ -z "$TURSO_AUTH_TOKEN" ] ); then
+            echo "::error::Add TIDB_DATABASE_URL (or DATABASE_URL) or TURSO_DATABASE_URL + TURSO_AUTH_TOKEN as repository Actions secrets."
+            exit 1
+          fi
+
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt
+
+      - name: Apply database migrations
+        run: python manage.py migrate --noinput
+
+      - name: Audit failing sources and send digest email
+        env:
+          INCLUDE_ALL_FAILING: ${{ inputs.include_all_failing }}
+          REPORT_ONLY: ${{ inputs.report_only }}
+          TRIGGER_MODE: ${{ inputs.trigger_mode }}
+        run: |
+          ARGS=""
+          if [ "$INCLUDE_ALL_FAILING" = "true" ]; then
+            ARGS="$ARGS --include-all-failing"
+          fi
+          if [ "$REPORT_ONLY" = "true" ]; then
+            ARGS="$ARGS --report-only"
+          fi
+          if [ "${{ github.event_name }}" = "schedule" ] || [ "$TRIGGER_MODE" = "scheduled" ]; then
+            ARGS="$ARGS --scheduled"
+          fi
+          python manage.py audit_failed_sources $ARGS
